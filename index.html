@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Display Hz &amp; Dead Pixel Tester</title>
+  <meta name="description" content="Browser-based monitor refresh rate (Hz) detector, frame time jitter monitor, motion blur test, and fullscreen dead pixel checker.">
+  <style>
+    :root { --bg:#0b0f19; --card:#111827; --border:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --accent:#38bdf8; --ok:#34d399; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+    .wrap { max-width:920px; margin:40px auto; padding:0 20px; }
+    header { margin-bottom:28px; }
+    h1 { font-size:1.85rem; margin:0 0 6px; letter-spacing:-0.02em; }
+    .sub { color:var(--muted); margin:0; font-size:0.95rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; margin-bottom:24px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+    .metric-label { font-size:0.8rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); }
+    .metric-val { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:2.1rem; font-weight:700; color:var(--accent); margin-top:4px; }
+    .metric-sub { font-size:0.85rem; color:var(--ok); margin-top:4px; }
+    .swatches { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+    button { background:#1e293b; color:var(--text); border:1px solid #334155; padding:10px 16px; border-radius:8px; font-size:0.9rem; font-weight:600; cursor:pointer; transition:all .15s; }
+    button:hover { border-color:var(--accent); transform:translateY(-1px); }
+    button.primary { background:var(--accent); color:#0b0f19; border-color:var(--accent); }
+    .track { position:relative; height:64px; background:#060911; border:1px solid var(--border); border-radius:8px; overflow:hidden; margin-top:14px; }
+    .puck { position:absolute; top:12px; width:40px; height:40px; border-radius:6px; background:linear-gradient(135deg,#38bdf8,#818cf8); }
+    #fsOverlay { display:none; position:fixed; inset:0; z-index:9999; cursor:pointer; }
+    #fsHud { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); background:rgba(11,15,25,.82); color:#f3f4f6; padding:10px 18px; border-radius:999px; font-size:0.85rem; border:1px solid rgba(255,255,255,.15); backdrop-filter:blur(8px); }
+    kbd { background:#1f2937; padding:2px 6px; border-radius:4px; font-size:0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Display Hz &amp; Dead Pixel Tester</h1>
+      <p class="sub">Real-time browser frame rate telemetry, motion clarity track, and fullscreen panel uniformity inspection.</p>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="metric-label">Detected Refresh Rate</div>
+        <div class="metric-val" id="hzVal">-- Hz</div>
+        <div class="metric-sub" id="hzTier">Sampling display frames...</div>
+      </div>
+      <div class="card">
+        <div class="metric-label">Frame Interval</div>
+        <div class="metric-val" id="msVal">-- ms</div>
+        <div class="metric-sub" id="jitterVal">Jitter: -- ms</div>
+      </div>
+      <div class="card">
+        <div class="metric-label">Viewport Resolution</div>
+        <div class="metric-val" id="resVal">--</div>
+        <div class="metric-sub" id="dprVal">Pixel Ratio: --</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <h2 style="margin:0 0 8px;font-size:1.15rem;">Fullscreen Dead Pixel &amp; Uniformity Check</h2>
+      <p class="sub">Click any swatch or launch fullscreen. Use <kbd>Left</kbd>/<kbd>Right</kbd> arrows to cycle colors, <kbd>Space</kbd> to hide HUD, and <kbd>Esc</kbd> to exit.</p>
+      <div class="swatches">
+        <button class="primary" onclick="startFs(0)">Launch Fullscreen Test</button>
+        <button onclick="startFs(0)">Pure Black</button>
+        <button onclick="startFs(1)">Pure White</button>
+        <button onclick="startFs(2)">Red</button>
+        <button onclick="startFs(3)">Green</button>
+        <button onclick="startFs(4)">Blue</button>
+        <button onclick="startFs(5)">50% Gray (Banding)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2 style="margin:0 0 4px;font-size:1.15rem;">Motion Clarity &amp; Ghosting Track</h2>
+          <p class="sub">Observe edge sharpness at native refresh rate.</p>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button onclick="speed=480">480 px/s</button>
+          <button onclick="speed=960">960 px/s</button>
+          <button onclick="speed=1440">1440 px/s</button>
+        </div>
+      </div>
+      <div class="track" id="track"><div class="puck" id="puck"></div></div>
+    </div>
+  </div>
+
+  <div id="fsOverlay" onclick="nextColor()">
+    <div id="fsHud">Color: <strong id="colorName">Pure Black</strong> &middot; Click or Arrow keys to switch &middot; Space hides HUD &middot; Esc exits</div>
+  </div>
+
+  <script>
+    const colors = [
+      { name: "Pure Black (#000000)", hex: "#000000" },
+      { name: "Pure White (#FFFFFF)", hex: "#ffffff" },
+      { name: "Primary Red (#FF0000)", hex: "#ff0000" },
+      { name: "Primary Green (#00FF00)", hex: "#00ff00" },
+      { name: "Primary Blue (#0000FF)", hex: "#0000ff" },
+      { name: "50% Neutral Gray (#808080)", hex: "#808080" }
+    ];
+    let idx = 0, speed = 960, pos = 0, last = performance.now(), frames = [], lastUi = performance.now();
+
+    function updateRes() {
+      document.getElementById("resVal").textContent = screen.width + "x" + screen.height;
+      document.getElementById("dprVal").textContent = "Device Pixel Ratio: " + window.devicePixelRatio.toFixed(2) + "x";
+    }
+    updateRes();
+    window.addEventListener("resize", updateRes);
+
+    function tick(now) {
+      const dt = now - last;
+      last = now;
+      if (dt > 0 && dt < 200) {
+        frames.push(dt);
+        if (frames.length > 120) frames.shift();
+      }
+      const trackW = document.getElementById("track").clientWidth - 40;
+      if (trackW > 0) {
+        pos = (pos + (speed * dt) / 1000) % trackW;
+        document.getElementById("puck").style.transform = "translateX(" + pos + "px)";
+      }
+      if (now - lastUi > 350 && frames.length > 10) {
+        lastUi = now;
+        const avg = frames.reduce((a, b) => a + b, 0) / frames.length;
+        const hz = 1000 / avg;
+        const min = Math.min(...frames), max = Math.max(...frames);
+        document.getElementById("hzVal").textContent = hz.toFixed(1) + " Hz";
+        document.getElementById("msVal").textContent = avg.toFixed(2) + " ms";
+        document.getElementById("jitterVal").textContent = "Jitter: " + (max - min).toFixed(2) + " ms";
+        const snapped = [60, 75, 100, 120, 144, 165, 180, 240, 360].reduce((a, b) => Math.abs(b - hz) < Math.abs(a - hz) ? b : a);
+        document.getElementById("hzTier").textContent = "Closest standard: " + snapped + " Hz";
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    function applyColor() {
+      const ov = document.getElementById("fsOverlay");
+      ov.style.background = colors[idx].hex;
+      document.getElementById("colorName").textContent = colors[idx].name;
+    }
+    function startFs(i) {
+      idx = i;
+      const ov = document.getElementById("fsOverlay");
+      ov.style.display = "block";
+      document.getElementById("fsHud").style.display = "block";
+      applyColor();
+      if (ov.requestFullscreen) ov.requestFullscreen().catch(() => {});
+    }
+    function nextColor() { idx = (idx + 1) % colors.length; applyColor(); }
+    function prevColor() { idx = (idx - 1 + colors.length) % colors.length; applyColor(); }
+
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement) document.getElementById("fsOverlay").style.display = "none";
+    });
+    document.addEventListener("keydown", (e) => {
+      const ov = document.getElementById("fsOverlay");
+      if (ov.style.display !== "block") return;
+      if (e.key === "ArrowRight") nextColor();
+      else if (e.key === "ArrowLeft") prevColor();
+      else if (e.key === " ") {
+        e.preventDefault();
+        const hud = document.getElementById("fsHud");
+        hud.style.display = hud.style.display === "none" ? "block" : "none";
+      } else if (e.key === "Escape") {
+        ov.style.display = "none";
+      }
+    });
+  </script>
+</body>
+</html>
